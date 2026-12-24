@@ -1,7 +1,7 @@
 import { localSource, driveSource } from './sources.js';
 
-const CDN = 'https://cdn.jsdelivr.net/npm';
-const PDFJS = `${CDN}/pdfjs-dist@4.10.38/build`;
+// Bibliotecas guardadas no projeto, para nenhum servidor de terceiros rodar código aqui
+const LIBS = new URL('./libs/', import.meta.url).href;
 const $ = id => document.getElementById(id);
 const el = (tag, cls, text) => {
   const n = document.createElement(tag);
@@ -187,16 +187,14 @@ function closeReader() {
 }
 
 async function openPdf(data) {
-  const lib = await import(`${PDFJS}/pdf.min.mjs`);
-  // O worker vem de outro domínio, então é carregado através de um blob local
-  lib.GlobalWorkerOptions.workerSrc ||= URL.createObjectURL(
-    new Blob([`import "${PDFJS}/pdf.worker.min.mjs";`], { type: 'text/javascript' }));
+  const lib = await import(`${LIBS}pdf.min.mjs`);
+  lib.GlobalWorkerOptions.workerSrc = `${LIBS}pdf.worker.min.mjs`;
   return lib.getDocument({ data }).promise;
 }
 
 async function openCbz(data) {
-  const { default: JSZip } = await import(`${CDN}/jszip@3.10.1/+esm`);
-  const zip = await JSZip.loadAsync(data);
+  await import(`${LIBS}jszip.min.js`); // define window.JSZip
+  const zip = await window.JSZip.loadAsync(data);
   return Object.values(zip.files)
     .filter(f => !f.dir && /\.(jpe?g|png|webp|gif)$/i.test(f.name))
     .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
