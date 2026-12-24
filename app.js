@@ -1,4 +1,5 @@
 import { localSource, driveSource } from './sources.js';
+import { savedCover, makeCover } from './covers.js';
 
 // Bibliotecas guardadas no projeto, para nenhum servidor de terceiros rodar código aqui
 const LIBS = new URL('./libs/', import.meta.url).href;
@@ -102,6 +103,68 @@ function continueLabel(work) {
   return `${p.updatedAt ? 'Continuar' : 'Começar'}: ${next.title}${page}`;
 }
 
+const coverOf = work => work.cover || savedCover(work.name) || work.made || null;
+
+function coverElement(work, cls = 'cover') {
+  const box = el('div', cls);
+  box.dataset.work = work.name;
+  paintCover(box, work);
+  return box;
+}
+
+function paintCover(box, work) {
+  const image = coverOf(work);
+  box.textContent = image ? '' : work.name.slice(0, 1).toUpperCase();
+  box.style.backgroundImage = image ? `url("${image}")` : '';
+}
+
+// Uma capa por vez, para não pesar na conexão do celular
+let makingCovers = false;
+async function fillCovers() {
+  if (makingCovers) return;
+  makingCovers = true;
+  for (const work of works) {
+    if (coverOf(work) || work.coverFailed) continue;
+    while (reading) await new Promise(r => setTimeout(r, 2000));
+    try { work.made = await makeCover(work, source, openPdf, openCbz); } catch { work.coverFailed = true; }
+    document.querySelectorAll('[data-work]').forEach(box => {
+      if (box.dataset.work === work.name) paintCover(box, work);
+    });
+  }
+  makingCovers = false;
+}
+
+const readCount = work => work.chapters.filter(c => workProgress(work.name).read[c.title]).length;
+
+function progressBar(work) {
+  const bar = el('div', 'meter');
+  const fill = el('span');
+  fill.style.width = `${Math.round((readCount(work) / work.chapters.length) * 100)}%`;
+  bar.append(fill);
+  return bar;
+}
+
+function resumeButton(work, cls) {
+  const next = nextChapter(work);
+  const button = el('button', cls, continueLabel(work));
+  button.disabled = !next;
+  button.addEventListener('click', e => { e.stopPropagation(); current = work; openChapter(next); });
+  return button;
+}
+
+function posterCard(work) {
+  const p = workProgress(work.name);
+  const card = el('article', 'poster');
+  const cover = coverElement(work);
+  // Selo de capítulos que chegaram desde a última visita à obra
+  if (p.seen && work.chapters.length > p.seen) cover.append(el('span', 'badge', `+${work.chapters.length - p.seen}`));
+  card.append(cover, progressBar(work), el('h3', null, work.name), el('p', 'muted', `${readCount(work)} de ${work.chapters.length} lidos`));
+  card.addEventListener('click', () => openWork(work));
+  return card;
+}
+
+let search = '';
+
 function renderLibrary() {
   current = null;
   const box = $('library');
@@ -109,30 +172,32 @@ function renderLibrary() {
   const sorted = [...works].sort((a, b) =>
     workProgress(b.name).updatedAt - workProgress(a.name).updatedAt || a.name.localeCompare(b.name));
 
-  for (const work of sorted) {
-    const p = workProgress(work.name);
-    const card = el('article', 'card');
-    const cover = el('div', 'cover', work.name.slice(0, 1).toUpperCase());
-    if (work.cover) { cover.textContent = ''; cover.style.backgroundImage = `url("${work.cover}")`; }
-
-    const info = el('div', 'info');
-    const read = work.chapters.filter(c => p.read[c.title]).length;
-    info.append(el('h2', null, work.name), el('p', 'muted', `${read} de ${work.chapters.length} lidos`));
-    // Selo de capítulos que chegaram desde a última visita à obra
-    if (p.seen && work.chapters.length > p.seen) info.append(el('span', 'badge', `${work.chapters.length - p.seen} novos`));
-
-    const next = nextChapter(work);
-    const go = el('button', 'primary small', continueLabel(work));
-    go.disabled = !next;
-    go.addEventListener('click', e => { e.stopPropagation(); current = work; openChapter(next); });
-    info.append(go);
-
-    card.append(cover, info);
-    card.addEventListener('click', () => openWork(work));
-    box.append(card);
+  const recent = sorted.find(w => workProgress(w.name).updatedAt && nextChapter(w));
+  if (recent) {
+    const hero = el('section', 'hero');
+    const info = el('div', 'hero-info');
+    info.append(el('p', 'eyebrow', 'Continue lendo'), el('h2', null, recent.name), progressBar(recent), resumeButton(recent, 'primary'));
+    hero.append(coverElement(recent), info);
+    hero.addEventListener('click', () => openWork(recent));
+    box.append(hero);
   }
-  if (!sorted.length) box.append(el('p', 'muted', 'Nenhuma obra encontrada.'));
+
+  const input = el('input', 'search');
+  input.type = 'search';
+  input.placeholder = `Buscar em ${works.length} obras`;
+  input.value = search;
+  const grid = el('div', 'grid');
+  const fill = () => {
+    const q = search.trim().toLowerCase();
+    const found = sorted.filter(w => w.name.toLowerCase().includes(q));
+    grid.replaceChildren(...found.map(posterCard));
+    if (!found.length) grid.append(el('p', 'muted', 'Nenhuma obra encontrada.'));
+  };
+  input.addEventListener('input', () => { search = input.value; fill(); });
+  fill();
+  box.append(input, grid);
   show('library', 'Meus Mangás');
+  fillCovers();
 }
 
 function openWork(work) {
@@ -143,22 +208,32 @@ function openWork(work) {
 
   const box = $('chapters');
   box.replaceChildren();
+  const head = el('section', 'work-head');
+  const info = el('div', 'hero-info');
+  info.append(el('h2', null, work.name), el('p', 'muted', `${readCount(work)} de ${work.chapters.length} capítulos lidos`), progressBar(work));
+  head.append(coverElement(work), info);
+  box.append(head, resumeButton(work, 'primary wide'));
+
   const next = nextChapter(work);
+  const list = el('div', 'list');
   let nextRow = null;
   for (const ch of work.chapters) {
     const row = el('div', `row${p.read[ch.title] ? ' read' : ''}${ch === next ? ' next' : ''}`);
     const open = el('button', 'open', ch.empty ? `${ch.title} (arquivo vazio)` : ch.title);
     open.disabled = ch.empty;
     open.addEventListener('click', () => openChapter(ch));
-    const mark = el('button', 'mark', p.read[ch.title] ? '✓' : '○');
-    mark.setAttribute('aria-label', 'Marcar como lido até aqui');
+    const mark = el('button', 'mark', p.read[ch.title] ? '✓' : '');
+    mark.setAttribute('aria-label', 'Marcar como lido');
     mark.addEventListener('click', () => toggleRead(work, ch));
     row.append(open, mark);
     if (ch === next) nextRow = row;
-    box.append(row);
+    list.append(row);
   }
+  box.append(list);
   show('chapters', work.name);
-  nextRow?.scrollIntoView({ block: 'center' });
+  window.scrollTo(0, 0);
+  // Só rola até o capítulo atual quando ele está longe do começo
+  if (nextRow && work.chapters.indexOf(next) > 4) nextRow.scrollIntoView({ block: 'center' });
 }
 
 // Marcar um capítulo oferece marcar os anteriores, para quem já vinha lendo
