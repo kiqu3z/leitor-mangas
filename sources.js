@@ -54,6 +54,10 @@ export function driveSource(getToken, folderName) {
 
   async function call(url, options = {}) {
     const res = await fetch(url, { ...options, headers: { ...options.headers, Authorization: `Bearer ${await getToken()}` } });
+    if (res.status === 401) {
+      localStorage.removeItem('token');
+      throw new Error('Seu acesso ao Google venceu. Entre de novo.');
+    }
     if (!res.ok) throw new Error(`Google Drive respondeu ${res.status}`);
     return res;
   }
@@ -77,6 +81,7 @@ export function driveSource(getToken, folderName) {
   const children = id => list(`${quote(id)} in parents and trashed=false`);
 
   return {
+    needsLogin: true,
     async listWorks() {
       const roots = await list(`name=${quote(folderName)} and mimeType='${FOLDER}' and trashed=false`);
       if (!roots.length) throw new Error(`Não achei a pasta "${folderName}" no seu Drive.`);

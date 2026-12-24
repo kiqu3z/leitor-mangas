@@ -40,7 +40,9 @@ function merge(remote) {
 function save(now = false) {
   localStorage.setItem('progress', JSON.stringify(progress));
   clearTimeout(saveTimer);
-  const push = () => source?.saveProgress(progress).catch(() => status('Progresso salvo só neste aparelho.', 3000));
+  const push = () => (source?.needsLogin && !tokenValid()
+    ? Promise.reject(new Error('login'))
+    : source?.saveProgress(progress)).catch(() => status('Progresso salvo só neste aparelho.', 3000));
   if (now) push(); else saveTimer = setTimeout(push, 4000);
 }
 
@@ -63,6 +65,7 @@ function show(view, title) {
 
 async function start(newSource) {
   source = newSource;
+  $('login-msg').textContent = '';
   status('Carregando sua biblioteca…');
   try {
     merge(await source.loadProgress());
@@ -74,6 +77,7 @@ async function start(newSource) {
     works = works.filter(w => w.chapters.length);
     status('');
     renderLibrary();
+    save(); // envia o que foi lido enquanto o acesso estava vencido
   } catch (err) {
     status('');
     show('login', 'Meus Mangás');
@@ -325,7 +329,9 @@ $('refresh').addEventListener('click', () => start(source));
 $('pick').addEventListener('change', e => { if (e.target.files.length) start(localSource(e.target.files)); });
 
 // ---------- Login ----------
-let token = null;
+// O Google só libera o acesso por cerca de 1 hora; guardado, ele vale entre uma abertura e outra
+let token = JSON.parse(localStorage.getItem('token') || 'null');
+const tokenValid = () => Boolean(token && token.expires > Date.now());
 let tokenClient = null;
 
 function requestToken() {
@@ -338,6 +344,7 @@ function requestToken() {
     tokenClient.callback = r => {
       if (r.error) return reject(new Error('Login não concluído.'));
       token = { value: r.access_token, expires: Date.now() + (r.expires_in - 60) * 1000 };
+      localStorage.setItem('token', JSON.stringify(token));
       resolve(token.value);
     };
     tokenClient.error_callback = () => reject(new Error('Login não concluído.'));
@@ -345,7 +352,8 @@ function requestToken() {
   });
 }
 
-const getToken = async () => (token && token.expires > Date.now() ? token.value : requestToken());
+const getToken = async () => (tokenValid() ? token.value : requestToken());
+const openDrive = () => start(driveSource(getToken, CONFIG.folderName));
 
 $('btn-google').addEventListener('click', async () => {
   if (!CONFIG.clientId) {
@@ -354,10 +362,13 @@ $('btn-google').addEventListener('click', async () => {
   }
   try {
     await requestToken();
-    start(driveSource(getToken, CONFIG.folderName));
+    openDrive();
   } catch (err) {
     $('login-msg').textContent = err.message;
   }
 });
+
+// Quem já entrou há pouco vai direto para a biblioteca
+if (tokenValid()) openDrive();
 
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
