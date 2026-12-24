@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0e0f13">
+  <title>Meus Mangás</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icon-192.png">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="bar" id="bar">
+    <button id="back" class="icon" hidden aria-label="Voltar">‹</button>
+    <h1 id="title">Meus Mangás</h1>
+    <button id="refresh" class="icon" hidden aria-label="Atualizar">↻</button>
+  </header>
+
+  <main id="login" class="center">
+    <p>Entre com o Google para ver os mangás da sua pasta do Drive.</p>
+    <button id="btn-google" class="primary">Entrar com o Google</button>
+    <label class="secondary">Abrir uma pasta deste aparelho
+      <input id="pick" type="file" webkitdirectory multiple hidden>
+    </label>
+    <p id="login-msg" class="muted"></p>
+  </main>
+
+  <main id="library" hidden></main>
+  <main id="chapters" hidden></main>
+  <main id="reader" hidden></main>
+  <div id="status" class="status" hidden></div>
+
+  <script src="config.js"></script>
+  <script src="https://accounts.google.com/gsi/client" async></script>
+  <script type="module" src="app.js"></script>
+</body>
+</html>
