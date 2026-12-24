@@ -5,7 +5,7 @@ self.addEventListener('fetch', event => {
   const { request } = event;
   if (request.method !== 'GET' || new URL(request.url).origin !== location.origin) return;
   event.respondWith(
-    fetch(request)
+    fetch(request, { cache: 'no-cache' }) // confere no servidor se há versão nova
       .then(response => {
         const copy = response.clone();
         caches.open(CACHE).then(cache => cache.put(request, copy));
