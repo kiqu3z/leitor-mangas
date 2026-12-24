@@ -64,26 +64,62 @@ function show(view, title) {
   document.body.classList.toggle('reading', view === 'reader');
 }
 
+async function loadWorks(onStep) {
+  merge(await source.loadProgress());
+  const list = await source.listWorks();
+  for (let i = 0; i < list.length; i += 4) {
+    await Promise.all(list.slice(i, i + 4).map(async w => Object.assign(w, await source.listChapters(w))));
+    onStep?.(Math.min(i + 4, list.length), list.length);
+  }
+  works = list.filter(w => w.chapters.length);
+  if (source.needsLogin) await remember();
+  save(); // envia o que foi lido enquanto o acesso estava vencido
+}
+
+// Guarda a estante no aparelho, para abrir o app sem precisar entrar de novo
+async function remember() {
+  for (const work of works) {
+    if (!work.cover) continue;
+    try {
+      const image = await createImageBitmap(await (await fetch(work.cover)).blob(), { resizeWidth: 360, resizeQuality: 'high' });
+      const canvas = el('canvas');
+      canvas.width = image.width;
+      canvas.height = image.height;
+      canvas.getContext('2d').drawImage(image, 0, 0);
+      localStorage.setItem(`cover:${work.name}`, canvas.toDataURL('image/jpeg', 0.8));
+    } catch { /* a capa volta na próxima atualização */ }
+  }
+  try {
+    localStorage.setItem('library', JSON.stringify(works.map(({ name, parts, chapters }) => ({ name, parts, chapters }))));
+  } catch { /* sem espaço: a estante é carregada do Drive na próxima vez */ }
+}
+
 async function start(newSource) {
   source = newSource;
   $('login-msg').textContent = '';
   status('Carregando sua biblioteca…');
   try {
-    merge(await source.loadProgress());
-    works = await source.listWorks();
-    for (let i = 0; i < works.length; i += 4) {
-      await Promise.all(works.slice(i, i + 4).map(async w => Object.assign(w, await source.listChapters(w))));
-      status(`Carregando ${Math.min(i + 4, works.length)} de ${works.length} obras…`);
-    }
-    works = works.filter(w => w.chapters.length);
+    await loadWorks((done, total) => status(`Carregando ${done} de ${total} obras…`));
     status('');
     renderLibrary();
-    save(); // envia o que foi lido enquanto o acesso estava vencido
   } catch (err) {
     status('');
     show('login', 'Meus Mangás');
     $('login-msg').textContent = err.message;
   }
+}
+
+let syncing = false;
+let stale = false; // estante aberta da memória, ainda não conferida com o Drive
+async function sync() {
+  if (syncing || !stale) return;
+  syncing = true;
+  try {
+    await loadWorks();
+    stale = false;
+    if (!$('library').hidden) renderLibrary();
+  } catch { /* tenta de novo na próxima renovação */ }
+  syncing = false;
 }
 
 // Capítulo de onde continuar: o que ficou aberto, ou o primeiro não lido
@@ -409,6 +445,16 @@ let token = JSON.parse(localStorage.getItem('token') || 'null');
 const tokenValid = () => Boolean(token && token.expires > Date.now());
 let tokenClient = null;
 
+// O e-mail fica só neste aparelho e serve para o Google não perguntar qual conta usar
+async function rememberAccount() {
+  if (localStorage.getItem('account')) return;
+  try {
+    const res = await fetch('https://www.googleapis.com/drive/v3/about?fields=user', { headers: { Authorization: `Bearer ${token.value}` } });
+    const email = (await res.json()).user?.emailAddress;
+    if (email) localStorage.setItem('account', email);
+  } catch { /* opcional */ }
+}
+
 function requestToken() {
   return new Promise((resolve, reject) => {
     tokenClient ||= google.accounts.oauth2.initTokenClient({
@@ -421,14 +467,27 @@ function requestToken() {
       token = { value: r.access_token, expires: Date.now() + (r.expires_in - 60) * 1000 };
       localStorage.setItem('token', JSON.stringify(token));
       resolve(token.value);
+      rememberAccount();
+      setTimeout(sync);
     };
     tokenClient.error_callback = () => reject(new Error('Login não concluído.'));
-    tokenClient.requestAccessToken();
+    // Sem tela de escolha de conta quando o acesso já foi autorizado antes
+    tokenClient.requestAccessToken({ prompt: '', login_hint: localStorage.getItem('account') || undefined });
   });
 }
 
 const getToken = async () => (tokenValid() ? token.value : requestToken());
-const openDrive = () => start(driveSource(getToken, CONFIG.folderName));
+function openDrive() {
+  const drive = driveSource(getToken, CONFIG.folderName);
+  let cached = null;
+  try { cached = JSON.parse(localStorage.getItem('library')); } catch { /* recarrega do Drive */ }
+  if (!cached?.length) return start(drive);
+  source = drive;
+  works = cached;
+  stale = true;
+  renderLibrary();
+  if (tokenValid()) sync();
+}
 
 $('btn-google').addEventListener('click', async () => {
   if (!CONFIG.clientId) {
@@ -443,7 +502,7 @@ $('btn-google').addEventListener('click', async () => {
   }
 });
 
-// Quem já entrou há pouco vai direto para a biblioteca
-if (tokenValid()) openDrive();
+// Quem já usou o app vai direto para a estante; o Google só é chamado ao abrir um capítulo
+if (CONFIG.clientId && (tokenValid() || localStorage.getItem('library'))) openDrive();
 
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
